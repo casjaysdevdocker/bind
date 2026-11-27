@@ -579,7 +579,7 @@ healthcheck)
     if [ -d "/run/healthcheck" ] && [ "$(ls -A "/run/healthcheck" | wc -l)" -ne 0 ]; then
       for service in /run/healthcheck/*; do
         name="${service##*/}"
-        services+="$name "
+        services+=" $name"
       done
     fi
     services="$(echo "$services" | tr ' ' '\n' | sort -u | grep -v '^$')"
