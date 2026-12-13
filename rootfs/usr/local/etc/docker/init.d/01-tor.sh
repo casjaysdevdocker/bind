@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
 # - - - - - - - - - - - - - - - - - - - - - - - - -
-##@Version           :  202606261600-git
+##@Version           :  202612131500-git
 # @@Author           :  Jason Hempstead
 # @@Contact          :  jason@casjaysdev.pro
 # @@License          :  WTFPL
@@ -48,6 +48,7 @@ __trap_err_handler() {
   return 0
 }
 # - - - - - - - - - - - - - - - - - - - - - - - - -
+VERSION="GEN_SCRIPT_REPLACE_VERSION"
 SCRIPT_FILE="$0"
 SERVICE_NAME="tor"
 SCRIPT_NAME="${SCRIPT_FILE##*/}"
@@ -81,6 +82,12 @@ export PATH="/usr/local/etc/docker/bin:/usr/local/bin:/usr/bin:/usr/sbin:/bin:/s
 # import the functions file
 if [ -f "/usr/local/etc/docker/functions/entrypoint.sh" ]; then
   . "/usr/local/etc/docker/functions/entrypoint.sh"
+fi
+# - - - - - - - - - - - - - - - - - - - - - - - - -
+# fallback in case entrypoint.sh is missing or didn't define this helper -
+# every guard below the "Allow ENV_ variable" sections depends on it existing
+if ! builtin type -t __file_exists_with_content | grep -q -- 'function'; then
+  __file_exists_with_content() { [ -n "$1" ] && [ -f "$1" ] && [ -s "$1" ] || return 2; }
 fi
 # - - - - - - - - - - - - - - - - - - - - - - - - -
 # import variables
@@ -162,7 +169,7 @@ SERVICE_UID="0"
 SERVICE_GID="0"
 # - - - - - - - - - - - - - - - - - - - - - - - - -
 # execute command variables - keep single quotes variables will be expanded later
-# command to execute
+# command to execute — set to the service binary (e.g. 'nginx'); leave empty for init-only scripts
 EXEC_CMD_BIN='tor'
 # command arguments
 EXEC_CMD_ARGS='-f $ETC_DIR/torrc'
@@ -259,7 +266,7 @@ __run_precopy() {
   # Define actions/commands
 
   # allow custom functions
-  if builtin type -t __run_precopy_local | grep -q 'function'; then
+  if builtin type -t __run_precopy_local | grep -q -- 'function'; then
     __run_precopy_local
   fi
 }
@@ -271,7 +278,7 @@ __execute_prerun() {
   # Define actions/commands
 
   # allow custom functions
-  if builtin type -t __execute_prerun_local | grep -q 'function'; then
+  if builtin type -t __execute_prerun_local | grep -q -- 'function'; then
     __execute_prerun_local
   fi
 }
@@ -301,7 +308,7 @@ __run_pre_execute_checks() {
     __script_exit 1
   fi
   # allow custom functions
-  if builtin type -t __run_pre_execute_checks_local | grep -q 'function'; then
+  if builtin type -t __run_pre_execute_checks_local | grep -q -- 'function'; then
     __run_pre_execute_checks_local
   fi
   # exit function
@@ -333,7 +340,7 @@ __update_conf_files() {
   chmod -f 600 "$DATA_DIR/hidden_service/default" "$RUN_DIR"
 
   # allow custom functions
-  if builtin type -t __update_conf_files_local | grep -q 'function'; then
+  if builtin type -t __update_conf_files_local | grep -q -- 'function'; then
     __update_conf_files_local
   fi
   # exit function
@@ -357,7 +364,7 @@ __pre_execute() {
   # Lets wait a few seconds before continuing
   sleep 2
   # allow custom functions
-  if builtin type -t __pre_execute_local | grep -q 'function'; then
+  if builtin type -t __pre_execute_local | grep -q -- 'function'; then
     __pre_execute_local
   fi
   # exit function
@@ -396,7 +403,7 @@ __post_execute() {
     retVal=10
   fi
   # allow custom functions
-  if builtin type -t __post_execute_local | grep -q 'function'; then
+  if builtin type -t __post_execute_local | grep -q -- 'function'; then
     __post_execute_local
   fi
   # exit function
@@ -412,7 +419,7 @@ __pre_message() {
   # execute commands
 
   # allow custom functions
-  if builtin type -t __pre_message_local | grep -q 'function'; then
+  if builtin type -t __pre_message_local | grep -q -- 'function'; then
     __pre_message_local
   fi
   # exit function
@@ -426,7 +433,7 @@ __update_ssl_conf() {
   # execute commands
 
   # allow custom functions
-  if builtin type -t __update_ssl_conf_local | grep -q 'function'; then
+  if builtin type -t __update_ssl_conf_local | grep -q -- 'function'; then
     __update_ssl_conf_local
   fi
   # set exitCode
@@ -435,6 +442,7 @@ __update_ssl_conf() {
 # - - - - - - - - - - - - - - - - - - - - - - - - -
 __create_service_env() {
   local exitCode=0
+  [ -d "/config/env" ] || mkdir -p "/config/env" 2>/dev/null
   if [ ! -f "/config/env/${SERVICE_NAME:-$SCRIPT_NAME}.sh" ]; then
     cat <<EOF | tee -p "/config/env/${SERVICE_NAME:-$SCRIPT_NAME}.sh" &>/dev/null
 # - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -514,10 +522,8 @@ __run_start_script() {
   fi
   #
   if [ -z "$cmd" ]; then
-    __post_execute 2>"/dev/stderr" | tee -p -a "/data/logs/init.txt"
-    retVal=$?
-    __log_info "Initialization of $SCRIPT_NAME has completed"
-    __script_exit $retVal
+    __log_info "Initialization of $SCRIPT_NAME has completed (no daemon configured)"
+    return 0
   else
     # ensure the command exists
     if [ ! -x "$cmd" ]; then
@@ -553,6 +559,15 @@ __run_start_script() {
       fi
       __log_info "$message" | tee -a -p "/data/logs/init.txt"
       su_cmd touch "$SERVICE_PID_FILE"
+      # W14: invalidate cached START_SCRIPT if key variables changed
+      local _script_hash_src="$cmd $args $SERVICE_USER $RESET_ENV $su_exec"
+      local _script_hash
+      _script_hash=$(md5sum <<<"$_script_hash_src" 2>/dev/null | cut -c1-8 || true)
+      if [ -f "${START_SCRIPT}.hash" ] && [ -f "$START_SCRIPT" ]; then
+        if [ "$(<"${START_SCRIPT}.hash")" != "$_script_hash" ]; then
+          rm -f "$START_SCRIPT" "${START_SCRIPT}.hash"
+        fi
+      fi
       if [ "$RESET_ENV" = "yes" ]; then
         env_command="$(echo "env -i HOME=\"$home\" LC_CTYPE=\"$lc_type\" PATH=\"$path\" HOSTNAME=\"$sysname\" USER=\"${SERVICE_USER:-$RUNAS_USER}\" $extra_env")"
         execute_command="$(__trim "$su_exec $env_command $cmd_exec")"
@@ -659,16 +674,18 @@ SERVICE_EXIT_CODE=0
 # application specific
 EXEC_CMD_NAME="${EXEC_CMD_BIN##*/}"
 SERVICE_PID_FILE="/run/init.d/$EXEC_CMD_NAME.pid"
-SERVICE_PID_NUMBER="$(__pgrep "$EXEC_CMD_NAME" 2>/dev/null || echo '')"
-if type -P "$EXEC_CMD_BIN" &>/dev/null; then
-  EXEC_CMD_BIN="$(type -P "$EXEC_CMD_BIN")"
+if [ -n "$EXEC_CMD_BIN" ]; then
+  _resolved="$(type -P "$EXEC_CMD_BIN" 2>/dev/null || true)" || _resolved=""
+  [ -n "$_resolved" ] && EXEC_CMD_BIN="$_resolved"
 fi
-if type -P "$EXEC_PRE_SCRIPT" &>/dev/null; then
-  EXEC_PRE_SCRIPT="$(type -P "$EXEC_PRE_SCRIPT")"
+if [ -n "$EXEC_PRE_SCRIPT" ]; then
+  _resolved="$(type -P "$EXEC_PRE_SCRIPT" 2>/dev/null || true)" || _resolved=""
+  [ -n "$_resolved" ] && EXEC_PRE_SCRIPT="$_resolved"
 fi
+unset _resolved
 # - - - - - - - - - - - - - - - - - - - - - - - - -
-# Only run check
-if __check_service "$1"; then
+# Only run check when explicitly requested
+if [ "$1" = "check" ] && __check_service "$1"; then
   SERVICE_IS_RUNNING=yes
 else
   SERVICE_IS_RUNNING="no"
