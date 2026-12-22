@@ -102,6 +102,17 @@
             flex: 0 0 auto;
           }
         }
+        /* Keep cookie banner button labels on one line. */
+        .cc-window .cc-compliance {
+          gap: 0.5rem;
+          flex-wrap: wrap;
+          justify-content: center;
+        }
+        .cc-window .cc-compliance .cc-btn {
+          flex: 0 0 auto;
+          white-space: nowrap;
+          min-width: 6rem;
+        }
       </style>
       <script src="/js/cookieconsent.js"></script>
       <script>
