@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
 # - - - - - - - - - - - - - - - - - - - - - - - - -
-##@Version           :  202612230654-git
+##@Version           :  202612231802-git
 # @@Author           :  Jason Hempstead
 # @@Contact          :  git-admin@casjaysdev.pro
 # @@License          :  LICENSE.md
@@ -21,7 +21,7 @@
 # shellcheck disable=SC1001,SC1003,SC2001,SC2003,SC2016,SC2031,SC2090,SC2115,SC2120,SC2155,SC2199,SC2229,SC2317,SC2329
 # - - - - - - - - - - - - - - - - - - - - - - - - -
 # script variables
-VERSION="202612230654-git"
+VERSION="202612231802-git"
 # - - - - - - - - - - - - - - - - - - - - - - - - -
 # setup debugging - https://www.gnu.org/software/bash/manual/html_node/The-Set-Builtin.html
 if [ -f "/config/.debug" ] && [ -z "$DEBUGGER_OPTIONS" ]; then
@@ -803,6 +803,40 @@ __check_for_guid() { awk -F: -v n="$1" '$3==n {found=1; exit} END {exit !found}'
 __check_for_user() { awk -F: -v n="$1" '$1==n {found=1; exit} END {exit !found}' /etc/passwd 2>/dev/null; }
 __check_for_group() { awk -F: -v n="$1" '$1==n {found=1; exit} END {exit !found}' /etc/group 2>/dev/null; }
 # - - - - - - - - - - - - - - - - - - - - - - - - -
+# strict match on process name or script name, never on arbitrary arguments
+__proc_running() {
+  local name="${1##*/}" dir arg0 arg1
+  [ -n "$name" ] || return 1
+  pgrep -x "$name" &>/dev/null && return 0
+  for dir in /proc/[0-9]*; do
+    arg0="" arg1=""
+    { IFS= read -r -d '' arg0; IFS= read -r -d '' arg1; } 2>/dev/null <"$dir/cmdline"
+    arg0="${arg0%% *}"
+    arg0="${arg0%:}"
+    arg0="${arg0##*/}"
+    [ "$arg0" = "$name" ] && return 0
+    case "$arg0" in
+    sh | bash | dash | ash | node | python* | perl* | ruby* | php*) [ "${arg1##*/}" = "$name" ] && return 0 ;;
+    esac
+  done
+  return 1
+}
+# - - - - - - - - - - - - - - - - - - - - - - - - -
+# a PID file owner started before the file was written; a reused PID started after it
+__pid_file_alive() {
+  local file="$1" pid stat btime mtime ticks
+  [ -f "$file" ] || return 1
+  { read -r pid <"$file"; } 2>/dev/null || [ -n "$pid" ] || return 1
+  [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null || return 1
+  { read -r stat <"/proc/$pid/stat"; } 2>/dev/null || return 1
+  # fields after the command name; index 19 is starttime in USER_HZ (100) ticks
+  read -r -a ticks <<<"${stat##*) }"
+  btime="$(awk '$1 == "btime" { print $2 }' /proc/stat 2>/dev/null)"
+  mtime="$(stat -c %Y "$file" 2>/dev/null)"
+  [ -n "$btime" ] && [ -n "$mtime" ] || return 0
+  [ $((btime + ticks[19] / 100)) -le $((mtime + 1)) ]
+}
+# - - - - - - - - - - - - - - - - - - - - - - - - -
 # check if process is already running
 __proc_check() {
   # Skip process check for one-shot/configuration services
@@ -816,20 +850,17 @@ __proc_check() {
     return 1
   fi
   check_result=1
-  if [ -n "$cmd_bin" ] && __pgrep "$cmd_bin" 2>/dev/null; then
+  if __proc_running "$cmd_name"; then
     check_result=0
-  elif [ -n "$cmd_name" ] && __pgrep "$cmd_name" 2>/dev/null; then
+    local found
+    found="$(pgrep -x -n "$cmd_name" 2>/dev/null)" && echo "$found" >"$SERVICE_PID_FILE"
+  elif __pid_file_alive "$SERVICE_PID_FILE"; then
     check_result=0
   elif [ -f "$SERVICE_PID_FILE" ]; then
-    local pid_from_file
-    pid_from_file=$(<"$SERVICE_PID_FILE") 2>/dev/null
-    if [ -n "$pid_from_file" ] && kill -0 "$pid_from_file" 2>/dev/null; then
-      check_result=0
-    fi
+    rm -f "$SERVICE_PID_FILE"
   fi
   if [ $check_result -eq 0 ]; then
     SERVICE_IS_RUNNING="yes"
-    pgrep -x -n "$cmd_name" >"$SERVICE_PID_FILE" 2>/dev/null || true
     return 0
   else
     return 1

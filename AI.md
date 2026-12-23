@@ -322,8 +322,8 @@ Usage: gen-dockerfile [options] [dir] [template] [repo-name] [git-repo-url]
 | `--nogit` | Do not init or commit a git repo — required inside an existing repo. |
 | `--dir PATH` | Operate on / write output to PATH instead of `$PWD`. |
 | `--template NAME` | Template to use (`alpine`, `debian`, `ubuntu`, `rhel`, `archlinux`, `scratch`, `web`, `xorg`). Defaults to `alpine`. |
-| `--repo NAME` | Registry repo name (image basename). Defaults to the directory name. |
-| `--org NAME` | Registry owner / GitHub org (`--user` is an alias). Prefix `git:` or `reg:` to scope to one system; bare value sets both. For app repos both are `casjaysdevdocker`. |
+| `--repo NAME` | Registry repo name (image basename). Defaults to the directory name. Scoped like `--org`: `git:NAME` or `git NAME` sets the Git URL's repository, `reg:NAME` or `reg NAME` the registry's; a bare value sets the registry side only. |
+| `--org NAME` | Registry owner / GitHub org (`--user` is an alias). Scope it to one side with a `git:` or `reg:` prefix, or pass `git` or `reg` as a separate argument (`--org git:NAME`, `--org git NAME`); a bare value sets the registry side only and the Git side keeps the git remote or the default. For app repos both are `casjaysdevdocker`. |
 | `--registry URL` | Registry provider URL (e.g. `https://docker.io`). |
 | `--tag VERSION` | Image version tag (default `latest`). |
 | `--add-tags TAGS` | Comma-separated additional tags (`USE_DATE` = auto date tag). |
@@ -693,7 +693,7 @@ After any regeneration:
 1. No script references an env var removed from `.env.scripts` (diff-driven check).
 2. No script calls a function absent from both the current
    `functions/entrypoint.sh` and the script itself.
-3. No `__copy_templates` calls remain (retired with `DEFAULT_TEMPLATE_DIR`).
+3. No `__copy_templates` call remains in the `init.d/` scripts or the repo `bin/` scripts (retired with `DEFAULT_TEMPLATE_DIR`); `functions/entrypoint.sh` itself still defines and uses it.
 4. `Dockerfile` still pulls `FROM casjaysdev/*` (rule 8) — an upstream distro pull means
    `GEN_DOCKERFILE_APP_DIR` resolved wrong during regeneration.
 

@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
 # - - - - - - - - - - - - - - - - - - - - - - - - -
-##@Version           :  202612131500-git
+##@Version           :  202612231829-git
 # @@Author           :  Jason Hempstead
 # @@Contact          :  jason@casjaysdev.pro
 # @@License          :  WTFPL
-# @@ReadME           :  start-service.sh --help
+# @@ReadME           :  04-php-fpm.sh --help
 # @@Copyright        :  Copyright: (c) 2026 Jason Hempstead, Casjays Developments
 # @@Created          :  Tuesday, May 05, 2026 14:38 EDT
-# @@File             :  start-service.sh
+# @@File             :  04-php-fpm.sh
 # @@Description      :  
 # @@Changelog        :  New script
 # @@TODO             :  Better documentation
@@ -20,11 +20,12 @@
 # - - - - - - - - - - - - - - - - - - - - - - - - -
 # shellcheck disable=SC1001,SC1003,SC2001,SC2003,SC2016,SC2031,SC2090,SC2115,SC2120,SC2155,SC2199,SC2229,SC2317,SC2329
 # - - - - - - - - - - - - - - - - - - - - - - - - -
-set -e
+set -eo pipefail
 # - - - - - - - - - - - - - - - - - - - - - - - - -
 # run trap command on exit
 trap '__trap_err_handler' ERR
-trap 'retVal=$?;if [ "$SERVICE_IS_RUNNING" != "yes" ] && [ -f "$SERVICE_PID_FILE" ]; then rm -Rf "$SERVICE_PID_FILE"; fi;exit $retVal' SIGINT SIGTERM SIGPWR
+trap 'retVal=$?;if [ "$SERVICE_IS_RUNNING" != "yes" ] && [ -f "$SERVICE_PID_FILE" ]; then rm -Rf "$SERVICE_PID_FILE"; fi;exit $retVal' SIGINT SIGTERM
+trap 'retVal=$?;if [ "$SERVICE_IS_RUNNING" != "yes" ] && [ -f "$SERVICE_PID_FILE" ]; then rm -Rf "$SERVICE_PID_FILE"; fi;exit $retVal' SIGPWR 2>/dev/null || true
 # - - - - - - - - - - - - - - - - - - - - - - - - -
 # ERR trap handler - smart about critical vs non-critical errors
 __trap_err_handler() {
@@ -48,7 +49,7 @@ __trap_err_handler() {
   return 0
 }
 # - - - - - - - - - - - - - - - - - - - - - - - - -
-VERSION="GEN_SCRIPT_REPLACE_VERSION"
+VERSION="202612231829-git"
 SCRIPT_FILE="$0"
 SERVICE_NAME="php-fpm"
 SCRIPT_NAME="${SCRIPT_FILE##*/}"
@@ -75,7 +76,11 @@ fi
 # - - - - - - - - - - - - - - - - - - - - - - - - -
 # setup debugging - https://www.gnu.org/software/bash/manual/html_node/The-Set-Builtin.html
 [ -f "/config/.debug" ] && [ -z "$DEBUGGER_OPTIONS" ] && export DEBUGGER_OPTIONS="$(<"/config/.debug")" || DEBUGGER_OPTIONS="${DEBUGGER_OPTIONS:-}"
-{ [ "$DEBUGGER" = "on" ] || [ -f "/config/.debug" ]; } && echo "Enabling debugging" && set -xo pipefail -x$DEBUGGER_OPTIONS && export DEBUGGER="on" || set -o pipefail
+if [ "$DEBUGGER" = "on" ] || [ -f "/config/.debug" ]; then
+  echo "Enabling debugging"
+  [ -n "$DEBUGGER_OPTIONS" ] && set -"$DEBUGGER_OPTIONS"
+  export DEBUGGER="on"
+fi
 # - - - - - - - - - - - - - - - - - - - - - - - - -
 export PATH="/usr/local/etc/docker/bin:/usr/local/bin:/usr/bin:/usr/sbin:/bin:/sbin"
 # - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -107,8 +112,8 @@ fi
 if [ -n "$SERVICE_NAME" ] && [ -f "/run/init.d/$SERVICE_NAME.pid" ]; then
   old_pid=$(<"/run/init.d/$SERVICE_NAME.pid") 2>/dev/null
   if [ -n "$old_pid" ] && ! kill -0 "$old_pid" 2>/dev/null; then
-    echo "Removing stale PID file for $SERVICE_NAME"
     rm -f "/run/init.d/$SERVICE_NAME.pid"
+    [ "$DEBUGGER" = "on" ] && echo "Removed stale PID file for $SERVICE_NAME"
   fi
 fi
 # - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -292,13 +297,13 @@ __run_pre_execute_checks() {
   local pre_execute_checks_MessageST="Running preexecute check for $SERVICE_NAME"
   # message to show at completion
   local pre_execute_checks_MessageEnd="Finished preexecute check for $SERVICE_NAME"
-  __banner "$pre_execute_checks_MessageST"
+  [ "$DEBUGGER" = "on" ] && __banner "$pre_execute_checks_MessageST"
   # Put command to execute in parentheses
   {
     true
   }
   exitStatus=$?
-  __banner "$pre_execute_checks_MessageEnd: Status $exitStatus"
+  [ "$DEBUGGER" = "on" ] && __banner "$pre_execute_checks_MessageEnd: Status $exitStatus"
 
   # show exit message
   if [ $exitStatus -ne 0 ]; then
@@ -388,19 +393,17 @@ __post_execute() {
   sleep $waitTime
   # execute commands after waiting
   (
-    # show message
-    __banner "$postMessageST"
+    [ "$DEBUGGER" = "on" ] && __banner "$postMessageST"
     # commands to execute
+    # the start script only registers services that reset their env, so register this one for the healthcheck
+    if [ -s "$SERVICE_PID_FILE" ] && kill -0 "$(<"$SERVICE_PID_FILE")" 2>/dev/null; then
+      printf '%s: %s\n' "$SERVICE_NAME" "$(<"$SERVICE_PID_FILE")" >"/run/healthcheck/$SERVICE_NAME"
+    fi
     sleep 5
-    # show exit message
-    __banner "$postMessageEnd: Status $retVal"
+    [ "$DEBUGGER" = "on" ] && __banner "$postMessageEnd: Status $retVal"
   ) 2>"/dev/stderr" | tee -p -a "/data/logs/init.txt" &
-  pid=$!
-  if kill -0 "$pid" 2>/dev/null; then
-    retVal=0
-  else
-    retVal=10
-  fi
+  # fire-and-forget: backgrounded subshell always succeeds at launch
+  retVal=0
   # allow custom functions
   if builtin type -t __post_execute_local | grep -q -- 'function'; then
     __post_execute_local
@@ -460,9 +463,9 @@ __create_service_env() {
 EOF
   fi
   if [ ! -f "/config/env/${SERVICE_NAME:-$SCRIPT_NAME}.local.sh" ]; then
-  	cat <<'EOF' >"/config/env/${SERVICE_NAME:-$SCRIPT_NAME}.local.sh"
+    cat <<'EOF' >"/config/env/${SERVICE_NAME:-$SCRIPT_NAME}.local.sh"
 # - - - - - - - - - - - - - - - - - - - - - - - - -
-# Local overrides - sourced after the main env file.
+# Local overrides — sourced after the main env file.
 # Redefine any of these functions to customise behaviour.
 # - - - - - - - - - - - - - - - - - - - - - - - - -
 __run_precopy_local() { true; }
@@ -538,12 +541,14 @@ __run_start_script() {
       # show message if env exists
       if [ -n "$cmd" ]; then
         if [ -n "$SERVICE_USER" ]; then
-          __log_info "Setting up $cmd to run as $SERVICE_USER"
+          [ "$DEBUGGER" = "on" ] && __log_info "Setting up $cmd to run as $SERVICE_USER"
         else
           SERVICE_USER="root"
         fi
         if [ -n "$SERVICE_PORT" ]; then
-          __log_info "$name will be running on port $SERVICE_PORT"
+          [ "$DEBUGGER" = "on" ] && __log_info "$name will be running on port $SERVICE_PORT"
+        else
+          SERVICE_PORT=""
         fi
       fi
       if [ -n "$pre" ] && command -v "$pre" &>/dev/null; then
@@ -568,67 +573,78 @@ __run_start_script() {
         fi
       fi
       if [ "$RESET_ENV" = "yes" ]; then
-        env_command="$(echo "env -i HOME=\"$home\" LC_CTYPE=\"$lc_type\" PATH=\"$path\" HOSTNAME=\"$sysname\" USER=\"${SERVICE_USER:-$RUNAS_USER}\" $extra_env")"
-        execute_command="$(__trim "$su_exec $env_command $cmd_exec")"
+        # RESET_ENV=yes intentionally strips all inherited vars; only explicit vars are passed
         if [ ! -f "$START_SCRIPT" ]; then
-          cat <<EOF >"$START_SCRIPT"
-#!/usr/bin/env bash
-trap 'exitCode=\$?;[ \$exitCode -ne 0 ] && [ -f "\$SERVICE_PID_FILE" ] && rm -Rf "\$SERVICE_PID_FILE";exit \$exitCode' EXIT
-#
-set -Eeo pipefail
-# Setting up $cmd to run as ${SERVICE_USER:-root} with env
-retVal=10
-cmd="$cmd"
-args="$args"
-SERVICE_NAME="$SERVICE_NAME"
-SERVICE_PID_FILE="$SERVICE_PID_FILE"
-LOG_DIR="$LOG_DIR"
-execute_command="$execute_command"
-\$execute_command 2>"/dev/stderr" >>"\$LOG_DIR/\$SERVICE_NAME.log" &
-execPid=\$!
-sleep 1
-if [ -n "\$execPid" ] && kill -0 "\$execPid" 2>/dev/null; then
-  echo "\$execPid" >"\$SERVICE_PID_FILE"
-  retVal=0
-  printf '%s\n' "\$SERVICE_NAME: \$execPid" >"/run/healthcheck/\$SERVICE_NAME"
-else
-  retVal=10
-  echo "Failed to start $execute_command" >&2
-fi
-exit \$retVal
-
-EOF
+          # Use printf %q to safely quote each env component for embedding in the script
+          local _q_home _q_lc _q_path _q_sysname _q_svcuser _q_su _q_cmd _q_args _q_extra
+          _q_home=$(printf '%q' "$home")
+          _q_lc=$(printf '%q' "$lc_type")
+          _q_path=$(printf '%q' "$path")
+          _q_sysname=$(printf '%q' "$sysname")
+          _q_svcuser=$(printf '%q' "${SERVICE_USER:-$RUNAS_USER}")
+          _q_su=''
+          [ -n "$su_exec" ] && _q_su=$(printf '%q ' $su_exec)
+          _q_cmd=$(printf '%q' "$cmd")
+          _q_args=''
+          [ -n "$args" ] && _q_args=$(printf '%q ' $args)
+          _q_extra=''
+          [ -n "$extra_env" ] && _q_extra=$(printf '%q ' $extra_env)
+          {
+            printf '#!/usr/bin/env bash\n'
+            printf "trap 'exitCode=\$?;[ \$exitCode -ne 0 ] && [ -f \"\$SERVICE_PID_FILE\" ] && rm -Rf \"\$SERVICE_PID_FILE\";exit \$exitCode' EXIT\n"
+            printf 'set -Eeo pipefail\n'
+            printf '# Setting up %s to run as %s with env\n' "$cmd" "${SERVICE_USER:-root}"
+            printf 'retVal=10\n'
+            printf 'SERVICE_NAME=%q\n' "$SERVICE_NAME"
+            printf 'SERVICE_PID_FILE=%q\n' "$SERVICE_PID_FILE"
+            printf 'LOG_DIR=%q\n' "$LOG_DIR"
+            printf '%s env -i HOME=%s LC_CTYPE=%s PATH=%s HOSTNAME=%s USER=%s %s %s %s 2>>"/dev/stderr" >>"$LOG_DIR/$SERVICE_NAME.log" &\n' \
+              "$_q_su" "$_q_home" "$_q_lc" "$_q_path" "$_q_sysname" "$_q_svcuser" "$_q_extra" "$_q_cmd" "$_q_args"
+            printf 'execPid=$!\n'
+            printf 'sleep 1\n'
+            printf 'if [ -n "$execPid" ] && kill -0 "$execPid" 2>/dev/null; then\n'
+            printf '  echo "$execPid" >"$SERVICE_PID_FILE"\n'
+            printf '  retVal=0\n'
+            printf '  printf '"'"'%%s\n'"'"' "$SERVICE_NAME: $execPid" >"/run/healthcheck/$SERVICE_NAME"\n'
+            printf 'else\n'
+            printf '  retVal=10\n'
+            printf '  echo "Failed to start service %s" >&2\n' "$cmd"
+            printf 'fi\n'
+            printf 'exit $retVal\n'
+          } >"$START_SCRIPT"
+          printf '%s' "$_script_hash" >"${START_SCRIPT}.hash"
         fi
       else
         if [ ! -f "$START_SCRIPT" ]; then
-          execute_command="$(__trim "$su_exec $cmd_exec")"
-          cat <<EOF >"$START_SCRIPT"
-#!/usr/bin/env bash
-trap 'exitCode=\$?;[ \$exitCode -ne 0 ] && [ -f "\$SERVICE_PID_FILE" ] && rm -Rf "\$SERVICE_PID_FILE";exit \$exitCode' EXIT
-#
-set -Eeo pipefail
-# Setting up $cmd to run as ${SERVICE_USER:-root}
-retVal=10
-cmd="$cmd"
-args="$args"
-SERVICE_NAME="$SERVICE_NAME"
-SERVICE_PID_FILE="$SERVICE_PID_FILE"
-LOG_DIR="$LOG_DIR"
-execute_command="$execute_command"
-\$execute_command 2>>"/dev/stderr" >>"\$LOG_DIR/\$SERVICE_NAME.log" &
-execPid=\$!
-sleep 1
-if [ -n "\$execPid" ] && kill -0 "\$execPid" 2>/dev/null; then
-  echo "\$execPid" >"\$SERVICE_PID_FILE"
-  retVal=0
-  printf '%s\n' "\$SERVICE_NAME: \$execPid" >"/run/healthcheck/\$SERVICE_NAME"
-else
-  retVal=10
-  echo "Failed to start $execute_command" >&2
-fi
-exit \$retVal
-
-EOF
+          local _q_su _q_cmd _q_args
+          _q_su=''
+          [ -n "$su_exec" ] && _q_su=$(printf '%q ' $su_exec)
+          _q_cmd=$(printf '%q' "$cmd")
+          _q_args=''
+          [ -n "$args" ] && _q_args=$(printf '%q ' $args)
+          {
+            printf '#!/usr/bin/env bash\n'
+            printf "trap 'exitCode=\$?;[ \$exitCode -ne 0 ] && [ -f \"\$SERVICE_PID_FILE\" ] && rm -Rf \"\$SERVICE_PID_FILE\";exit \$exitCode' EXIT\n"
+            printf 'set -Eeo pipefail\n'
+            printf '# Setting up %s to run as %s\n' "$cmd" "${SERVICE_USER:-root}"
+            printf 'retVal=10\n'
+            printf 'SERVICE_NAME=%q\n' "$SERVICE_NAME"
+            printf 'SERVICE_PID_FILE=%q\n' "$SERVICE_PID_FILE"
+            printf 'LOG_DIR=%q\n' "$LOG_DIR"
+            printf '%s %s %s 2>>"/dev/stderr" >>"$LOG_DIR/$SERVICE_NAME.log" &\n' \
+              "$_q_su" "$_q_cmd" "$_q_args"
+            printf 'execPid=$!\n'
+            printf 'sleep 1\n'
+            printf 'if [ -n "$execPid" ] && kill -0 "$execPid" 2>/dev/null; then\n'
+            printf '  echo "$execPid" >"$SERVICE_PID_FILE"\n'
+            printf '  retVal=0\n'
+            printf 'else\n'
+            printf '  retVal=10\n'
+            printf '  echo "Failed to start service %s" >&2\n' "$cmd"
+            printf 'fi\n'
+            printf 'exit $retVal\n'
+          } >"$START_SCRIPT"
+          printf '%s' "$_script_hash" >"${START_SCRIPT}.hash"
         fi
       fi
     fi
@@ -636,7 +652,8 @@ EOF
       chmod 755 -Rf "$START_SCRIPT"
     fi
     if [ "$CONTAINER_INIT" != "yes" ]; then
-      eval sh -c "$START_SCRIPT"
+      # W15: launch as bash, not sh, since the generated script uses bash-specific features
+      bash "$START_SCRIPT"
       runExitCode=$?
     fi
   fi
@@ -650,7 +667,7 @@ __run_secure_function() {
     for filesperms in "${USER_FILE_PREFIX}"/*; do
       if [ -e "$filesperms" ]; then
         chmod -Rf 600 "$filesperms"
-        chown -Rf $SERVICE_USER:$SERVICE_USER "$filesperms" 2>/dev/null
+        [ -n "$SERVICE_USER" ] && chown -Rf "$SERVICE_USER:$SERVICE_USER" "$filesperms" 2>/dev/null
       fi
     done 2>/dev/null | tee -p -a "/data/logs/init.txt"
   fi
@@ -658,7 +675,7 @@ __run_secure_function() {
     for filesperms in "${ROOT_FILE_PREFIX}"/*; do
       if [ -e "$filesperms" ]; then
         chmod -Rf 600 "$filesperms"
-        chown -Rf $SERVICE_USER:$SERVICE_USER "$filesperms" 2>/dev/null
+        [ -n "$SERVICE_USER" ] && chown -Rf "$SERVICE_USER:$SERVICE_USER" "$filesperms" 2>/dev/null
       fi
     done 2>/dev/null | tee -p -a "/data/logs/init.txt"
   fi
@@ -691,7 +708,7 @@ unset _resolved
 # Only run check when explicitly requested
 if [ "$1" = "check" ] && __check_service "$1"; then
   SERVICE_IS_RUNNING=yes
-else
+elif [ "$1" = "check" ]; then
   SERVICE_IS_RUNNING="no"
 fi
 # - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -855,14 +872,6 @@ if [ -n "$root_user_pass" ]; then
   echo "$root_user_pass" >"${ROOT_FILE_PREFIX}/${SERVICE_NAME}_pass"
 fi
 # - - - - - - - - - - - - - - - - - - - - - - - - -
-# create needed dirs
-if [ ! -d "$LOG_DIR" ]; then
-  mkdir -p "$LOG_DIR"
-fi
-if [ ! -d "$RUN_DIR" ]; then
-  mkdir -p "$RUN_DIR"
-fi
-# - - - - - - - - - - - - - - - - - - - - - - - - -
 # Allow per init script usernames and passwords
 if __file_exists_with_content "${USER_FILE_PREFIX}/${SERVICE_NAME}_name"; then
   user_name="$(<"${USER_FILE_PREFIX}/${SERVICE_NAME}_name")"
@@ -948,7 +957,7 @@ __fix_permissions "$SERVICE_USER" "$SERVICE_GROUP"
 __run_pre_execute_checks 2>/dev/stderr | tee -a -p "/data/logs/entrypoint.log" "/data/logs/init.txt" || return 20
 # - - - - - - - - - - - - - - - - - - - - - - - - -
 __run_start_script 2>>/dev/stderr | tee -p -a "/data/logs/entrypoint.log"
-errorCode=$?
+errorCode=${PIPESTATUS[0]}
 if [ -n "$EXEC_CMD_BIN" ]; then
   if [ "$errorCode" -eq 0 ]; then
     SERVICE_EXIT_CODE=0
@@ -960,10 +969,10 @@ if [ -n "$EXEC_CMD_BIN" ]; then
       rm -Rf "$SERVICE_PID_FILE"
     fi
   fi
-  SERVICE_EXIT_CODE=0
 fi
 # - - - - - - - - - - - - - - - - - - - - - - - - -
 # start the post execute function in background
 __post_execute 2>"/dev/stderr" | tee -p -a "/data/logs/init.txt" &
 # - - - - - - - - - - - - - - - - - - - - - - - - -
 __script_exit $SERVICE_EXIT_CODE
+# vim: set ft=sh ts=4 sw=4 st=4 et :

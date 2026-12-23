@@ -19,10 +19,10 @@ dockermgr update bind
 ## Install and run container
   
 ```shell
-dockerHome="/srv/$USER/docker/casjaysdevdocker/bind/bind/latest/rootfs"
-mkdir -p "/srv/$USER/docker/bind/rootfs"
+dockerHome="/srv/$USER/docker/casjaysdevdocker/bind/latest/volumes"
+mkdir -p "$dockerHome"
 git clone "https://github.com/dockermgr/bind" "$HOME/.local/share/CasjaysDev/dockermgr/bind"
-cp -Rfva "$HOME/.local/share/CasjaysDev/dockermgr/bind/rootfs/." "$dockerHome/"
+cp -Rfva "$HOME/.local/share/CasjaysDev/dockermgr/bind/volumes/." "$dockerHome/"
 docker run -d \
 --restart always \
 --privileged \
@@ -31,6 +31,8 @@ docker run -d \
 -e TZ=${TIMEZONE:-America/New_York} \
 -v "$dockerHome/data:/data:z" \
 -v "$dockerHome/config:/config:z" \
+-p 53:53 \
+-p 53:53/udp \
 -p 80:80 \
 casjaysdevdocker/bind:latest
 ```
@@ -38,7 +40,6 @@ casjaysdevdocker/bind:latest
 ## via docker-compose  
   
 ```yaml
-version: "2"
 services:
   ProjectName:
     image: casjaysdevdocker/bind
@@ -47,9 +48,11 @@ services:
       - TZ=America/New_York
       - HOSTNAME=bind
     volumes:
-      - "/srv/$USER/docker/casjaysdevdocker/bind/bind/latest/rootfs/data:/data:z"
-      - "/srv/$USER/docker/casjaysdevdocker/bind/bind/latest/rootfs/config:/config:z"
+      - "/srv/$USER/docker/casjaysdevdocker/bind/latest/volumes/data:/data:z"
+      - "/srv/$USER/docker/casjaysdevdocker/bind/latest/volumes/config:/config:z"
     ports:
+      - 53:53
+      - 53:53/udp
       - 80:80
     restart: always
 ```
