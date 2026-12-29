@@ -18,7 +18,7 @@
 # @@sudo/root        :  no
 # @@Template         :  other/start-service
 # - - - - - - - - - - - - - - - - - - - - - - - - -
-# shellcheck disable=SC1001,SC1003,SC2001,SC2003,SC2016,SC2031,SC2090,SC2115,SC2120,SC2155,SC2199,SC2229,SC2317,SC2329
+# shellcheck disable=SC1001,SC1003,SC1090,SC1091,SC2001,SC2003,SC2016,SC2031,SC2034,SC2086,SC2090,SC2115,SC2120,SC2155,SC2199,SC2229,SC2317,SC2329
 # - - - - - - - - - - - - - - - - - - - - - - - - -
 set -eo pipefail
 # - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -118,6 +118,12 @@ if [ -n "$SERVICE_NAME" ] && [ -f "/run/init.d/$SERVICE_NAME.pid" ]; then
 fi
 # - - - - - - - - - - - - - - - - - - - - - - - - -
 # Custom functions
+__run_pre_execute_checks_local() {
+  mkdir -p /var/lib/nginx/logs /var/lib/nginx/tmp
+  local nginx_log_dir
+  nginx_log_dir="$(readlink -f /var/lib/nginx/logs)"
+  chown -R "$SERVICE_USER:$SERVICE_GROUP" "$nginx_log_dir" /var/lib/nginx/tmp
+}
 
 # - - - - - - - - - - - - - - - - - - - - - - - - -
 # Script to execute
